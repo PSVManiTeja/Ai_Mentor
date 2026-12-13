@@ -64,7 +64,10 @@ export function CoursesPageSkeleton({ explore = false }) {
             </div>
             <div className="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
               {Array.from({ length: 4 }, (_, index) => (
-                <div key={index} className="rounded-2xl border border-white/15 bg-white/10 px-4 py-4">
+                <div
+                  key={index}
+                  className="rounded-2xl border border-white/15 bg-white/10 px-4 py-4"
+                >
                   <SkeletonBlock tone="inverted" className="h-4 w-20" />
                   <SkeletonBlock tone="inverted" className="mt-3 h-6 w-12" />
                 </div>
@@ -80,11 +83,16 @@ export function CoursesPageSkeleton({ explore = false }) {
             </div>
             <SkeletonBlock className="h-4 w-20" />
           </div>
-          <div className={explore
-            ? "grid grid-cols-[repeat(auto-fill,minmax(min(100%,320px),420px))] gap-5"
-            : "grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-4"
-          }>
-            {Array.from({ length: 4 }, (_, index) => <CourseCardSkeleton key={index} />)}
+          <div
+            className={
+              explore
+                ? "grid grid-cols-[repeat(auto-fill,minmax(min(100%,320px),420px))] gap-5"
+                : "grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-4"
+            }
+          >
+            {Array.from({ length: 4 }, (_, index) => (
+              <CourseCardSkeleton key={index} />
+            ))}
           </div>
         </section>
       </main>
@@ -189,7 +197,10 @@ export function DashboardSkeleton() {
             </div>
             <div className="flex gap-5 overflow-hidden">
               {Array.from({ length: 3 }, (_, index) => (
-                <div key={index} className="w-[300px] flex-none overflow-hidden rounded-2xl border border-border bg-card sm:w-[330px]">
+                <div
+                  key={index}
+                  className="w-[300px] flex-none overflow-hidden rounded-2xl border border-border bg-card sm:w-[330px]"
+                >
                   <SkeletonBlock className="aspect-[16/9] rounded-none" />
                   <div className="space-y-3 p-5">
                     <SkeletonBlock className="h-5 w-3/4" />
