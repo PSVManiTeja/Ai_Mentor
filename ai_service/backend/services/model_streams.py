@@ -107,7 +107,9 @@ def assistant_events(data):
                 str(getattr(c, "finish_reason", None)).split(".")[-1]
                 for c in (getattr(chunk, "candidates", None) or [])
             ]
-            if any(r in {"SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT"} for r in reasons):
+            if any(
+                r in {"SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT"} for r in reasons
+            ):
                 yield event("error", {"category": "moderated"})
                 return
             text = getattr(chunk, "text", None) or ""

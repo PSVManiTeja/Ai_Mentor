@@ -17,5 +17,7 @@ router = APIRouter()
 )
 def assistant_chat(data: AssistantRequest, request: Request = None):
     if request and "text/event-stream" in request.headers.get("accept", ""):
-        return StreamingResponse(assistant_events(data), media_type="text/event-stream", headers=SSE_HEADERS)
+        return StreamingResponse(
+            assistant_events(data), media_type="text/event-stream", headers=SSE_HEADERS
+        )
     return generate_assistant_response(data)

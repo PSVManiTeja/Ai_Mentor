@@ -21,5 +21,7 @@ def generate_syllabus(data: SyllabusRequest, request: Request = None):
         or an error message if both AI providers fail.
     """
     if request and "text/event-stream" in request.headers.get("accept", ""):
-        return StreamingResponse(syllabus_events(data), media_type="text/event-stream", headers=SSE_HEADERS)
+        return StreamingResponse(
+            syllabus_events(data), media_type="text/event-stream", headers=SSE_HEADERS
+        )
     return provider_manager.generate_syllabus(data)
