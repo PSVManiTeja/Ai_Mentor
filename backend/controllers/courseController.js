@@ -1,5 +1,11 @@
 import { Op } from "sequelize";
-import { Course, Module, Lesson, LessonContent } from "../models/modelAssociations.js";
+import {
+  Course,
+  Module,
+  Lesson,
+  LessonContent,
+  CourseWishlist,
+} from "../models/modelAssociations.js";
 import { sequelize } from "../config/db.js";
 import { sendServerError, logServerError, dependencyFailure } from "../utils/apiError.js";
 import { courseDuration } from "../utils/courseDuration.js";
@@ -95,6 +101,34 @@ const SORT_ORDER_MAP = {
     ["rating", "DESC"],
     ["id", "ASC"],
   ],
+};
+const normalizeOrderValue = (value) => {
+  if (value === null || value === undefined || value === "") {
+    return Number.POSITIVE_INFINITY;
+  }
+  const num = Number(value);
+  return Number.isFinite(num) ? num : Number.POSITIVE_INFINITY;
+};
+
+const normalizeTimestamp = (value) => {
+  if (!value) return Number.POSITIVE_INFINITY;
+  const ms = new Date(value).getTime();
+  return Number.isFinite(ms) ? ms : Number.POSITIVE_INFINITY;
+};
+
+const compareByOrderThenCreatedAtThenId = (a, b) => {
+  const orderDiff = normalizeOrderValue(a?.order) - normalizeOrderValue(b?.order);
+  if (orderDiff !== 0) return orderDiff;
+
+  const timeDiff = normalizeTimestamp(a?.createdAt) - normalizeTimestamp(b?.createdAt);
+  if (timeDiff !== 0) return timeDiff;
+
+  const idA = Number(a?.id);
+  const idB = Number(b?.id);
+  if (Number.isFinite(idA) && Number.isFinite(idB) && idA !== idB) {
+    return idA - idB;
+  }
+  return String(a?.id ?? "").localeCompare(String(b?.id ?? ""));
 };
 
 const normalizeCategoryName = (category) => (category === "Databases" ? "Database" : category);
@@ -329,7 +363,6 @@ const getCourseById = async (req, res, next) => {
       return forwardError(next, res, new NotFoundError("Course not found"));
     }
 
-    // Block access to disabled/deleted courses — NO exceptions
     if (course.status !== "published") {
       return forwardError(next, res, new ForbiddenError("This course is not currently available."));
     }
@@ -445,16 +478,14 @@ const getCourseLearningData = async (req, res, next) => {
       return forwardError(next, res, new NotFoundError("Learning data not found"));
     }
 
-    // Disabled = completely blocked for ALL users, including enrolled
     if (course.status === "disabled") {
       return forwardError(next, res, new ForbiddenError("This course is currently disabled."));
     }
 
-    // Deleted = not found
     if (course.status === "deleted") {
       return forwardError(next, res, new NotFoundError("Learning data not found"));
     }
-    // Check if user purchased/enrolled in the course
+
     const purchasedCourses = req.user.purchasedCourses?.map((c) => String(c.courseId)) || [];
 
     const hasAccess = purchasedCourses.includes(String(course.id));
@@ -475,6 +506,7 @@ const getCourseLearningData = async (req, res, next) => {
       order: [
         ["order", "ASC"],
         ["createdAt", "ASC"],
+        ["id", "ASC"],
       ],
     });
 
@@ -492,6 +524,7 @@ const getCourseLearningData = async (req, res, next) => {
           order: [
             ["order", "ASC"],
             ["createdAt", "ASC"],
+            ["id", "ASC"],
           ],
         });
 
@@ -518,18 +551,26 @@ const getCourseLearningData = async (req, res, next) => {
       }),
     );
 
-    let currentLesson = null;
-
-    for (const module of formattedModules) {
-      const firstLesson = module.lessons?.[0];
-      if (firstLesson) {
-        currentLesson = {
-          ...firstLesson,
-          module: module.title,
-        };
-        break;
-      }
-    }
+    const enrollment = req.user.purchasedCourses?.find(
+      (entry) => entry?.courseId != null && String(entry.courseId) === String(course.id),
+    );
+    const progress = enrollment?.progress;
+    const completedIds = new Set(
+      (Array.isArray(progress?.completedLessons) ? progress.completedLessons : [])
+        .filter((entry) => entry?.lessonId != null)
+        .map((entry) => String(entry.lessonId)),
+    );
+    const lessons = formattedModules.flatMap((module) =>
+      module.lessons.map((lesson) => ({ ...lesson, module: module.title })),
+    );
+    const savedId = progress?.currentLesson?.lessonId;
+    const savedLesson =
+      savedId == null ? null : lessons.find((lesson) => String(lesson.id) === String(savedId));
+    const currentLesson =
+      (savedLesson && !completedIds.has(String(savedLesson.id)) ? savedLesson : null) ??
+      lessons.find((lesson) => !completedIds.has(String(lesson.id))) ??
+      lessons.at(-1) ??
+      null;
 
     res.json({
       modules: formattedModules,
@@ -557,7 +598,6 @@ const getCourseLearningData = async (req, res, next) => {
     );
   }
 };
-
 /* =================================
    GET COURSE AND LESSON TITLES
 ===================================== */
@@ -898,15 +938,16 @@ const addModules = async (req, res, next) => {
     );
   }
 };
-
 const generateCourseSyllabusWithAI = async (req, res, next) => {
   try {
     const { id } = req.params;
     const course = await Course.findByPk(id);
-    if (!course) return forwardError(next, res, new NotFoundError("Course not found"));
 
-    // 1. Get OAuth2 service token and call Python AI Service
-    const aiHeaders = await getAIServiceHeaders().catch(() => null);
+    if (!course) {
+      return forwardError(next, res, new NotFoundError("Course not found"));
+    }
+
+    const aiHeaders = await getAIServiceHeaders(undefined, req.id).catch(() => null);
 
     if (!aiHeaders) {
       logServerError(req, dependencyFailure("AI_SERVICE_AUTH_FAILED"), "generateSyllabus.auth");
@@ -925,11 +966,11 @@ const generateCourseSyllabusWithAI = async (req, res, next) => {
       }),
     }).catch(() => null);
 
-    // fetch failed (service down, connection refused): log a fixed code, never the error text
     if (!aiResponse) {
       logServerError(req, dependencyFailure("AI_SERVICE_UNREACHABLE"), "generateSyllabus.provider");
       return syllabusUnavailable(req, res);
     }
+
     if (!aiResponse.ok) {
       logServerError(
         req,
@@ -940,6 +981,7 @@ const generateCourseSyllabusWithAI = async (req, res, next) => {
     }
 
     const data = await aiResponse.json();
+
     if (data.error) {
       logServerError(
         req,
@@ -949,8 +991,8 @@ const generateCourseSyllabusWithAI = async (req, res, next) => {
       return syllabusUnavailable(req, res);
     }
 
-    // 2. Insert into DB
     let moduleOrder = 1;
+
     for (const mod of data.modules) {
       const newModule = await Module.create({
         courseId: course.id,
@@ -959,6 +1001,7 @@ const generateCourseSyllabusWithAI = async (req, res, next) => {
       });
 
       let lessonOrder = 1;
+
       for (const les of mod.lessons) {
         await Lesson.create({
           moduleId: newModule.id,
@@ -1007,6 +1050,7 @@ const getRecommendedCourses = async (req, res) => {
         const key = enrolled.category.trim().toLowerCase();
         preferredCategories.set(key, (preferredCategories.get(key) || 0) + 1);
       }
+
       if (enrolled.level) {
         preferredLevels.add(enrolled.level.trim().toLowerCase());
       }
@@ -1022,6 +1066,7 @@ const getRecommendedCourses = async (req, res) => {
       let reason = "";
 
       const categoryMatches = preferredCategories.get(catKey) || 0;
+
       if (categoryMatches > 0) {
         score += 4 * categoryMatches;
         reason = `Matches your interest in ${course.category}`;
@@ -1029,6 +1074,7 @@ const getRecommendedCourses = async (req, res) => {
 
       if (levelKey && preferredLevels.has(levelKey)) {
         score += 2;
+
         if (!reason) {
           reason = `Fits your ${course.level} learning level`;
         }
@@ -1036,6 +1082,7 @@ const getRecommendedCourses = async (req, res) => {
 
       if (rating >= 4.5) {
         score += 1;
+
         if (!reason) {
           reason = `Highly rated (${rating.toFixed(1)}★)`;
         }
@@ -1076,10 +1123,151 @@ const getRecommendedCourses = async (req, res) => {
     return res.json({ recommendations, total: recommendations.length });
   } catch (error) {
     console.error("RECOMMENDED COURSES ERROR:", error);
+
     return res.status(500).json({
       success: false,
       message: "Failed to load recommended courses. Please try again.",
     });
+  }
+};
+
+/* =========================
+   COURSE WISHLIST
+========================= */
+
+// ADD COURSE TO WISHLIST
+const addCourseToWishlist = async (req, res, next) => {
+  try {
+    const userId = req.user.id;
+    const courseId = Number(req.params.courseId);
+
+    if (!Number.isInteger(courseId) || courseId <= 0) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid course ID",
+      });
+    }
+
+    const course = await Course.findByPk(courseId);
+
+    if (!course || course.status !== "published") {
+      return forwardError(next, res, new NotFoundError("Course not found"));
+    }
+
+    const [wishlistEntry, created] = await CourseWishlist.findOrCreate({
+      where: { userId, courseId },
+      defaults: { userId, courseId },
+    });
+
+    return res.status(created ? 201 : 200).json({
+      success: true,
+      message: created ? "Course added to wishlist" : "Course already saved",
+      isSaved: true,
+      wishlistId: wishlistEntry.id,
+    });
+  } catch (error) {
+    return forwardError(
+      next,
+      res,
+      new AppError(
+        "Internal Server Error",
+        500,
+        "INTERNAL_SERVER_ERROR",
+        [],
+        error?.message || "Failed to save course",
+      ),
+      error,
+    );
+  }
+};
+
+// REMOVE COURSE FROM WISHLIST
+const removeCourseFromWishlist = async (req, res, next) => {
+  try {
+    const userId = req.user.id;
+    const courseId = Number(req.params.courseId);
+
+    if (!Number.isInteger(courseId) || courseId <= 0) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid course ID",
+      });
+    }
+
+    await CourseWishlist.destroy({
+      where: { userId, courseId },
+    });
+
+    return res.json({
+      success: true,
+      message: "Course removed from wishlist",
+      isSaved: false,
+    });
+  } catch (error) {
+    return forwardError(
+      next,
+      res,
+      new AppError(
+        "Internal Server Error",
+        500,
+        "INTERNAL_SERVER_ERROR",
+        [],
+        error?.message || "Failed to remove course",
+      ),
+      error,
+    );
+  }
+};
+
+// GET SAVED COURSES
+const getWishlist = async (req, res, next) => {
+  try {
+    const userId = req.user.id;
+
+    const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 10, 1), 50);
+    const offset = (page - 1) * limit;
+
+    const { rows, count } = await CourseWishlist.findAndCountAll({
+      where: { userId },
+      include: [
+        {
+          model: Course,
+          required: true,
+          where: { status: "published" },
+        },
+      ],
+      order: [["createdAt", "DESC"]],
+      limit,
+      offset,
+      distinct: true,
+    });
+
+    const courses = rows.map((entry) => formatCourse(entry.Course));
+
+    return res.json({
+      success: true,
+      courses,
+      pagination: {
+        page,
+        limit,
+        total: count,
+        totalPages: Math.ceil(count / limit),
+      },
+    });
+  } catch (error) {
+    return forwardError(
+      next,
+      res,
+      new AppError(
+        "Internal Server Error",
+        500,
+        "INTERNAL_SERVER_ERROR",
+        [],
+        error?.message || "Failed to load wishlist",
+      ),
+      error,
+    );
   }
 };
 
@@ -1101,4 +1289,8 @@ export {
   addModules,
   generateCourseSyllabusWithAI,
   getRecommendedCourses,
+  addCourseToWishlist,
+  removeCourseFromWishlist,
+  getWishlist,
+  compareByOrderThenCreatedAtThenId,
 };

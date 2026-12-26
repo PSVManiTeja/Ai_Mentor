@@ -9,6 +9,8 @@ import buildLogger, { logDestination } from "./utils/logger.js";
 
 import { connectDB, sequelize } from "./config/db.js";
 import { createGracefulShutdown } from "./gracefulShutdown.js";
+import { runAutoSeed } from "./utils/runAutoSeed.js";
+import { seedCourses } from "./scripts/seedCourses.js";
 
 // ================= ROUTES =================
 import authRoutes from "./routes/auth.js";
@@ -19,6 +21,7 @@ import sidebarRoutes from "./routes/sidebarRoutes.js";
 import { closeVideoQueue } from "./queues/videoQueue.js";
 import aiRoutes from "./routes/aiRoutes.js";
 import flashcardRoutes from "./routes/flashcardRoutes.js";
+import quizRoutes from "./routes/quizRoutes.js";
 import communityRoutes from "./routes/communityRoutes.js";
 import notificationRoutes from "./routes/notificationRoutes.js";
 import adminRoutes from "./routes/adminRoutes.js";
@@ -57,6 +60,13 @@ const __dirname = path.dirname(__filename);
 
 const app = express();
 
+const trustProxyHops = Number(process.env.TRUST_PROXY_HOPS ?? 0);
+
+if (!Number.isSafeInteger(trustProxyHops) || trustProxyHops < 0) {
+  throw new Error("TRUST_PROXY_HOPS must be a non-negative integer.");
+}
+
+app.set("trust proxy", trustProxyHops);
 // ================= SECURE CORS =================
 const envOrigins = process.env.FRONTEND_URL
   ? process.env.FRONTEND_URL.split(",").map((origin) => origin.trim())
@@ -137,6 +147,7 @@ app.use("/api/analytics", analyticsRoutes);
 app.use("/api/sidebar", sidebarRoutes);
 app.use("/api/ai", aiRoutes);
 app.use("/api/flashcards", flashcardRoutes);
+app.use("/api/quiz", quizRoutes);
 app.use("/api/community", communityRoutes);
 app.use("/api/notifications", notificationRoutes);
 app.use("/api/admin", adminRoutes);
@@ -192,6 +203,10 @@ const startServer = async () => {
     log.info("Connecting to database...");
 
     await connectDB();
+    await runAutoSeed({
+      seed: seedCourses,
+      logger: log,
+    });
 
     server = http.createServer(app);
 

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 process.env.NODE_ENV = "test";
 
 const associations = await import("../models/modelAssociations.js");
-const { Course, Module, Lesson, LessonContent } = associations;
+const { Course, Module, Lesson, LessonContent, CourseWishlist } = associations;
 const { sequelize } = await import("../config/db.js");
 const { addLessonsSchema, updateLessonVideoSchema, getCoursesQuerySchema } =
   await import("../schemas/courseSchema.js");
@@ -23,6 +23,9 @@ const {
   getStatsCards,
   updateLessonVideo,
   getRecommendedCourses,
+  addCourseToWishlist,
+  removeCourseFromWishlist,
+  getWishlist,
 } = await import("../controllers/courseController.js");
 
 const originals = {
@@ -41,6 +44,9 @@ const originals = {
   lessonMax: Lesson.max,
   lessonCreate: Lesson.create,
   transaction: sequelize.transaction,
+  wishlistFindOrCreate: CourseWishlist.findOrCreate,
+  wishlistDestroy: CourseWishlist.destroy,
+  wishlistFindAndCountAll: CourseWishlist.findAndCountAll,
 };
 
 const response = () => {
@@ -87,6 +93,12 @@ beforeEach(() => {
   Course.count = async () => 0;
   Course.create = async (data) => ({ id: 1, ...data });
   Course.destroy = async () => 0;
+  CourseWishlist.findOrCreate = async () => [{ id: 1, userId: "user-1", courseId: 1 }, true];
+  CourseWishlist.destroy = async () => 1;
+  CourseWishlist.findAndCountAll = async () => ({
+    rows: [],
+    count: 0,
+  });
   Module.findAll = async () => [];
   Module.findOne = async () => ({ id: 10, courseId: 1 });
   Module.max = async () => 0;
@@ -112,6 +124,9 @@ after(() => {
   Lesson.findAll = originals.lessonFindAll;
   Lesson.max = originals.lessonMax;
   Lesson.create = originals.lessonCreate;
+  CourseWishlist.findOrCreate = originals.wishlistFindOrCreate;
+  CourseWishlist.destroy = originals.wishlistDestroy;
+  CourseWishlist.findAndCountAll = originals.wishlistFindAndCountAll;
   sequelize.transaction = originals.transaction;
 });
 
@@ -252,6 +267,7 @@ test("learning data returns ordered modules, lessons, content, and first current
     assert.deepEqual(options.order, [
       ["order", "ASC"],
       ["createdAt", "ASC"],
+      ["id", "ASC"],
     ]);
     Module.findOne = async () => ({ id: 10, courseId: 1 });
     return [{ id: 10, title: "Module One" }];
@@ -277,6 +293,133 @@ test("learning data returns ordered modules, lessons, content, and first current
   assert.equal(state.body.modules[0].lessons[0].content.introduction, "Intro");
   assert.equal(state.body.currentLesson.module, "Module One");
   assert.equal(state.body.currentLesson.id, 20);
+});
+
+const learningModules = [
+  { id: 10, title: "Empty" },
+  { id: 11, title: "Current title" },
+  { id: 12, title: "Final module" },
+  { id: 13, title: "Trailing empty" },
+];
+
+const setupLearningSyllabus = () => {
+  Course.findByPk = async () => course();
+  Module.findAll = async () => learningModules;
+  Lesson.findAll = async ({ where: { moduleId } }) =>
+    ({
+      11: [
+        { id: 20, title: "First", completed: true },
+        { id: 21, title: "Updated lesson", completed: true },
+      ],
+      12: [{ id: 22, title: "Last" }],
+    })[moduleId] || [];
+};
+
+const openLearningCourse = async (purchasedCourses) => {
+  const { state, res } = response();
+  await getCourseLearningData(
+    { params: { id: "1" }, user: { role: "user", purchasedCourses } },
+    res,
+  );
+  assert.equal(state.statusCode, 200);
+  return state.body;
+};
+
+test("learning data selects the learner's saved unfinished lesson or syllabus fallback", async () => {
+  setupLearningSyllabus();
+  const scenarios = [
+    { name: "first visit and empty modules", progress: undefined, id: 20, module: "Current title" },
+    {
+      name: "saved unfinished lesson with renamed module",
+      progress: {
+        currentLesson: { lessonId: "21", moduleTitle: "Old title", title: "Old lesson" },
+      },
+      id: 21,
+      module: "Current title",
+    },
+    {
+      name: "saved completed lesson",
+      progress: { currentLesson: { lessonId: 21 }, completedLessons: [{ lessonId: "21" }] },
+      id: 20,
+      module: "Current title",
+    },
+    {
+      name: "removed saved lesson",
+      progress: { currentLesson: { lessonId: 99 }, completedLessons: [{ lessonId: 20 }] },
+      id: 21,
+      module: "Current title",
+    },
+    {
+      name: "all completed",
+      progress: { completedLessons: [20, "21", 22].map((lessonId) => ({ lessonId })) },
+      id: 22,
+      module: "Final module",
+    },
+    {
+      name: "missing completed lessons",
+      progress: { currentLesson: { lessonId: 22 } },
+      id: 22,
+      module: "Final module",
+    },
+    {
+      name: "missing current lesson",
+      progress: { completedLessons: null },
+      id: 20,
+      module: "Current title",
+    },
+  ];
+  for (const { name, progress, id, module } of scenarios) {
+    const body = await openLearningCourse([{ courseId: "1", progress }]);
+    assert.equal(body.currentLesson.id, id, name);
+    assert.equal(body.currentLesson.module, module, name);
+    assert.deepEqual(
+      body.modules.map((item) => item.id),
+      [10, 11, 12, 13],
+    );
+    if (id === 21) assert.equal(body.currentLesson.title, "Updated lesson");
+  }
+});
+
+test("learning data ignores other courses' progress and foreign saved lessons", async () => {
+  setupLearningSyllabus();
+  const body = await openLearningCourse([
+    {
+      courseId: 2,
+      progress: { currentLesson: { lessonId: 22 }, completedLessons: [{ lessonId: 20 }] },
+    },
+    { courseId: 1, progress: { currentLesson: { lessonId: 99 } } },
+  ]);
+  assert.equal(body.currentLesson.id, 20);
+  assert.equal(body.currentLesson.module, "Current title");
+});
+
+test("learning data keeps learners' saved positions separate without mutating progress", async () => {
+  setupLearningSyllabus();
+  const learners = [
+    [
+      {
+        courseId: 1,
+        progress: { currentLesson: { lessonId: 21 }, completedLessons: [{ lessonId: 20 }] },
+      },
+    ],
+    [{ courseId: 1, progress: { currentLesson: { lessonId: 22 }, completedLessons: [] } }],
+  ];
+  const before = structuredClone(learners);
+  for (const [index, purchasedCourses] of learners.entries()) {
+    const body = await openLearningCourse(purchasedCourses);
+    assert.equal(body.currentLesson.id, index === 0 ? 21 : 22);
+    assert.equal(body.currentLesson.module, index === 0 ? "Current title" : "Final module");
+  }
+  assert.deepEqual(learners, before);
+});
+
+test("learning data returns null for a syllabus with only empty modules", async () => {
+  setupLearningSyllabus();
+  Lesson.findAll = async () => [];
+  const body = await openLearningCourse([
+    { courseId: 1, progress: { currentLesson: { lessonId: 20 } } },
+  ]);
+  assert.equal(body.currentLesson, null);
 });
 
 test("getStatsCards returns the published course count", async () => {
@@ -824,6 +967,151 @@ test("getRecommendedCourses route requires authentication", async () => {
   });
   assert.equal(state.statusCode, 401);
   assert.equal(nextCalled, false);
+});
+
+test("addCourseToWishlist saves a published course for the authenticated user", async () => {
+  let findOrCreateOptions;
+
+  Course.findByPk = async () => course({ id: 1, status: "published" });
+
+  CourseWishlist.findOrCreate = async (options) => {
+    findOrCreateOptions = options;
+    return [{ id: 1, userId: "user-1", courseId: 1 }, true];
+  };
+
+  const { state, res } = response();
+
+  await addCourseToWishlist(
+    {
+      params: { courseId: "1" },
+      user: { id: "user-1" },
+    },
+    res,
+  );
+
+  assert.equal(state.statusCode, 201);
+  assert.deepEqual(findOrCreateOptions.where, {
+    userId: "user-1",
+    courseId: 1,
+  });
+});
+
+test("addCourseToWishlist returns 200 when the course is already saved", async () => {
+  Course.findByPk = async () => course({ id: 1, status: "published" });
+
+  CourseWishlist.findOrCreate = async () => [{ id: 1, userId: "user-1", courseId: 1 }, false];
+
+  const { state, res } = response();
+
+  await addCourseToWishlist(
+    {
+      params: { courseId: "1" },
+      user: { id: "user-1" },
+    },
+    res,
+  );
+
+  assert.equal(state.statusCode, 200);
+});
+
+test("removeCourseFromWishlist removes only the authenticated user's saved course", async () => {
+  let destroyOptions;
+
+  CourseWishlist.destroy = async (options) => {
+    destroyOptions = options;
+    return 1;
+  };
+
+  const { state, res } = response();
+
+  await removeCourseFromWishlist(
+    {
+      params: { courseId: "1" },
+      user: { id: "user-1" },
+    },
+    res,
+  );
+
+  assert.equal(state.statusCode, 200);
+  assert.deepEqual(destroyOptions.where, {
+    userId: "user-1",
+    courseId: 1,
+  });
+});
+
+test("getWishlist returns only the authenticated user's published saved courses with pagination", async () => {
+  let findOptions;
+
+  CourseWishlist.findAndCountAll = async (options) => {
+    findOptions = options;
+    return {
+      rows: [],
+      count: 0,
+    };
+  };
+
+  const { state, res } = response();
+
+  await getWishlist(
+    {
+      query: { page: "2", limit: "5" },
+      user: { id: "user-1" },
+    },
+    res,
+  );
+
+  assert.equal(state.statusCode, 200);
+  assert.deepEqual(findOptions.where, {
+    userId: "user-1",
+  });
+  assert.equal(findOptions.limit, 5);
+  assert.equal(findOptions.offset, 5);
+  assert.equal(findOptions.include[0].required, true);
+  assert.deepEqual(findOptions.include[0].where, {
+    status: "published",
+  });
+});
+
+test("addCourseToWishlist rejects an unpublished course", async () => {
+  Course.findByPk = async () => course({ id: 1, status: "disabled" });
+  const { res } = response();
+  let receivedError;
+
+  await addCourseToWishlist(
+    {
+      params: { courseId: "1" },
+      user: { id: "user-1" },
+    },
+    res,
+    (error) => {
+      receivedError = error;
+    },
+  );
+
+  assert.equal(receivedError.statusCode, 404);
+});
+
+test("addCourseToWishlist rejects an invalid course ID", async () => {
+  let courseLookupCalled = false;
+
+  Course.findByPk = async () => {
+    courseLookupCalled = true;
+    return course({ id: 1, status: "published" });
+  };
+
+  const { state, res } = response();
+
+  await addCourseToWishlist(
+    {
+      params: { courseId: "invalid" },
+      user: { id: "user-1" },
+    },
+    res,
+    () => {},
+  );
+
+  assert.equal(state.statusCode, 400);
+  assert.equal(courseLookupCalled, false);
 });
 
 test("getCourses returns server-paginated results, safe filters, whitelisted sorting, and facets", async () => {
