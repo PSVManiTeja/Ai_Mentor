@@ -33,6 +33,7 @@ export const processVideoJob = async (job) => {
       topic: lessonTitle,
       celebrity,
       preferences: userPreferences || null,
+      language: job.data.language,
       voice_id: job.data.voice_id,
       speech_rate: job.data.speech_rate,
       speech_pitch: job.data.speech_pitch,
