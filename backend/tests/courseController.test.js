@@ -267,6 +267,7 @@ test("learning data returns ordered modules, lessons, content, and first current
     assert.deepEqual(options.order, [
       ["order", "ASC"],
       ["createdAt", "ASC"],
+      ["id", "ASC"],
     ]);
     Module.findOne = async () => ({ id: 10, courseId: 1 });
     return [{ id: 10, title: "Module One" }];
@@ -427,7 +428,6 @@ test("getStatsCards returns the published course count", async () => {
     return 7;
   };
   const { state, res } = response();
-  await getStatsCards({}, res);
   await getStatsCards({}, res);
   assert.deepEqual(state.body, {
     totalCourses: 7,

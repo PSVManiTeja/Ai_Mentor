@@ -154,6 +154,7 @@ export default function CoursePreview() {
             Array.isArray(wishlistData?.courses) &&
               wishlistData.courses.some((course) => String(course.id) === String(courseId)),
           );
+          // init module open state
           const mods = Array.isArray(learning?.modules)
             ? learning.modules
             : Array.isArray(meta?.modules)
@@ -323,7 +324,7 @@ export default function CoursePreview() {
       setIsSaving(false);
     }
   };
-
+  // image error handlers: cycle through candidates
   const handleHeroError = () => {
     const candidates = heroCandidatesRef.current || [];
     const nextIndex = heroIndexRef.current + 1;
@@ -578,8 +579,8 @@ export default function CoursePreview() {
       const rzp = new window.Razorpay(options);
       rzp.on("payment.failed", function (response) {
         razorpayModalOpen.current = false;
-        console.log(
-          `[Payment] ❌ FAILED | Code: ${response.error.code} | Reason: ${response.error.description} | OrderId: ${response.error.metadata?.order_id}`,
+        console.error(
+          `[Payment] FAILED | Code: ${response.error.code} | Reason: ${response.error.description} | OrderId: ${response.error.metadata?.order_id}`,
         );
         toast.error("Payment failed: " + response.error.description);
         setIsPurchasing(false);
