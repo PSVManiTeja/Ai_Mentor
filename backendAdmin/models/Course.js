@@ -2,6 +2,10 @@ import { DataTypes } from "sequelize";
 import { sequelize } from "../config/db.js";
 import { parseCoursePrice } from "../utils/coursePrice.js";
 
+export const COURSE_STATUSES = ["published", "disabled", "deleted"];
+export const INITIAL_COURSE_STATUSES = COURSE_STATUSES.filter((status) => status !== "deleted");
+export const DEFAULT_COURSE_STATUS = "published";
+
 const Course = sequelize.define(
   "Course",
   {
@@ -32,9 +36,9 @@ const Course = sequelize.define(
     currency: DataTypes.STRING,
     status: {
       type: DataTypes.STRING,
-      defaultValue: "published",
+      defaultValue: DEFAULT_COURSE_STATUS,
       validate: {
-        isIn: [["published", "disabled", "deleted"]],
+        isIn: [COURSE_STATUSES],
       },
     },
   },
