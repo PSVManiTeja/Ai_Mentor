@@ -382,6 +382,7 @@ const Analytics = () => {
     (acc, session) => acc + (session.hours || session.duration || 0),
     0,
   );
+  const formattedTotalStudyTime = totalStudyTime === 0 ? "0" : totalStudyTime.toFixed(1);
 
   const prevEnd = new Date(rangeStart);
   prevEnd.setDate(prevEnd.getDate() - 1);
@@ -561,7 +562,7 @@ const Analytics = () => {
                 {t("analytics.total_study_time_label")}
               </div>
               <div className="text-xl font-bold text-[#ff6d34]">
-                {Math.round(totalStudyTime)} {t("analytics.hours_unit", { defaultValue: "hrs" })}
+                {formattedTotalStudyTime} {t("analytics.hours_unit", { defaultValue: "hrs" })}
               </div>
               <div className="text-xs text-[#2D3436]/50 dark:text-gray-500 mt-2">{rangeLabel}</div>
               {studyTimeChangeHours !== null && (

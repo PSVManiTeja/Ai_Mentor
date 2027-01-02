@@ -1,8 +1,11 @@
-import { apiFetch } from "../lib/api";
 import React, { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { Helmet } from "react-helmet-async";
+import toast from "react-hot-toast";
+import { apiFetch } from "../lib/api";
 import { useAuth } from "../context/AuthContext";
-import ContinueLearningCard from "../components/dashboard/ContinueLearningCard";
+import { parseLessonCount, selectEligibleAICourse } from "../utils/courseEligibility";
+
 import {
   Award,
   BookOpen,
@@ -12,10 +15,13 @@ import {
   Clock3,
   Play,
 } from "lucide-react";
+
 import Preferences from "../components/Preferences";
 import FloatingAssistant from "../components/common/FloatingAssistant";
 import { DashboardSkeleton } from "../components/common/CourseContentSkeletons";
 import CourseCardMeta from "../components/common/CourseCardMeta";
+
+import ContinueLearningCard from "../components/dashboard/ContinueLearningCard";
 import LearningActivityCard from "../components/dashboard/LearningActivityCard";
 import {
   ACTIVITY_TIME_ZONE,
@@ -33,9 +39,6 @@ import DashboardHero from "../components/DashboardHero";
 import AILessonBanner from "../components/AILessonBanner";
 import UpcomingLiveSession from "../components/UpcomingLiveSession";
 import RecommendedForYou from "../components/RecommendedForYou";
-import { Helmet } from "react-helmet-async";
-import toast from "react-hot-toast";
-import { parseLessonCount, selectEligibleAICourse } from "../utils/courseEligibility";
 
 const BLUE_BUTTON =
   "inline-flex items-center justify-center gap-2 rounded-xl bg-[#3867D6] px-4 py-2.5 text-sm font-bold text-white shadow-lg shadow-blue-600/20 transition hover:-translate-y-0.5 hover:bg-[#315BC0] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3867D6] focus-visible:ring-offset-2";
@@ -58,6 +61,7 @@ const artworkFor = (title = "") => {
 };
 
 const purchasedId = (entry) => entry?.id ?? entry?.courseId ?? entry?.course?.id;
+
 const matchesCourse = (entry, id) => String(purchasedId(entry)) === String(id);
 
 const Dashboard = () => {
@@ -68,6 +72,7 @@ const Dashboard = () => {
   const [certificateData, setCertificateData] = useState(null);
   const [analyticsData, setAnalyticsData] = useState(null);
   const [statsCardsData, setStatsCardsData] = useState(null);
+
   const [loading, setLoading] = useState(true);
   const [coursesLoadFailed, setCoursesLoadFailed] = useState(false);
 
@@ -111,6 +116,7 @@ const Dashboard = () => {
   }, [dailyActivity, todayDateKey]);
   const learningStreak = streaks.currentStreak;
 
+  // Load dashboard data
   useEffect(() => {
     if (!loading) {
       window.dispatchEvent(new Event("app:initial-content-ready"));
@@ -135,7 +141,9 @@ const Dashboard = () => {
           ]);
 
         if (coursesResult.status === "fulfilled" && coursesResult.value.ok) {
-          setCourses(await coursesResult.value.json());
+          const courseData = await coursesResult.value.json();
+
+          setCourses(Array.isArray(courseData) ? courseData : []);
         } else {
           setCoursesLoadFailed(true);
         }
@@ -148,10 +156,6 @@ const Dashboard = () => {
           setAnalyticsData(await analyticsResult.value.json());
         }
 
-        // Real backend shape of /api/courses/stats/cards is:
-        // { totalCourses, completedCourses, hoursLearned, certificates }
-        // The course list must not depend on the stats request: if stats fail,
-        // courses and the AI lesson banner still operate correctly.
         if (statsResult.status === "fulfilled" && statsResult.value.ok) {
           try {
             const stats = await statsResult.value.json();
@@ -162,6 +166,7 @@ const Dashboard = () => {
         }
       } catch (error) {
         console.error("Error fetching dashboard data:", error);
+
         setCoursesLoadFailed(true);
       } finally {
         setLoading(false);
@@ -171,6 +176,7 @@ const Dashboard = () => {
     load();
   }, []);
 
+  // Resolve enrolled courses
   const enrolledCourses = useMemo(
     () =>
       courses
@@ -179,7 +185,9 @@ const Dashboard = () => {
         )
         .map((course) => {
           const purchase = user?.purchasedCourses?.find((entry) => matchesCourse(entry, course.id));
+
           const total = parseLessonCount(course);
+
           const completed = purchase?.progress?.completedLessons?.length || 0;
 
           return {
@@ -212,6 +220,7 @@ const Dashboard = () => {
   const totalHours =
     analyticsData?.totalHours ?? statsCardsData?.hoursLearned ?? user?.analytics?.totalHours;
 
+  // Weekly activity for existing dashboard components
   const weeklyActivity = useMemo(() => {
     // Use the refreshed date key to recalculate the current week.
     return buildWeeklyActivity(
@@ -230,28 +239,31 @@ const Dashboard = () => {
 
   const upcomingSessions = Array.isArray(user?.upcomingSessions) ? user.upcomingSessions : [];
 
+  // Continue learning
   const handleContinue = () => {
-    if (continueCourse) navigate(`/learning/${continueCourse.id}`);
-    else navigate("/courses", { state: { activeTab: "explore" } });
+    if (continueCourse) {
+      navigate(`/learning/${continueCourse.id}`);
+    } else {
+      navigate("/courses", {
+        state: { activeTab: "explore" },
+      });
+    }
   };
 
-  // AI lesson generation banner action (Issue #183)
+  // AI lesson generation banner action
   const handleGenerateAILesson = async () => {
     if (loading) {
       toast("Courses are still loading. Please try again in a moment.");
       return;
     }
 
-    // 1. Select from locally resolved enrolled courses
     let targetCourse = selectEligibleAICourse(enrolledCourses);
 
-    // If enrolled courses are present but none have eligible lessons:
     if (!targetCourse && enrolledCourses.length > 0) {
       toast.error("No eligible lessons available in your enrolled courses.");
       return;
     }
 
-    // 2. If no enrolled courses found from user.purchasedCourses, query my-courses API
     if (!targetCourse && enrolledCourses.length === 0) {
       try {
         const response = await apiFetch("/api/courses/my-courses");
@@ -267,7 +279,9 @@ const Dashboard = () => {
             const purchase = user?.purchasedCourses?.find((entry) =>
               matchesCourse(entry, course.id),
             );
+
             const total = parseLessonCount(course);
+
             const completed = purchase?.progress?.completedLessons?.length || 0;
 
             return {
@@ -286,20 +300,25 @@ const Dashboard = () => {
         }
       } catch (error) {
         console.error("Error fetching enrolled courses:", error);
+
         toast.error("Couldn't load your courses. Please try again.");
+
         return;
       }
     }
 
     if (targetCourse?.id) {
       navigate(`/learning/${targetCourse.id}`, { state: { openAIVoiceover: true } });
+
       return;
     }
 
-    // 3. User has no enrolled courses: guide to explore
     if (courses.length > 0) {
       toast("Enroll in a course to try AI lessons.");
-      navigate("/courses", { state: { activeTab: "explore" } });
+
+      navigate("/courses", {
+        state: { activeTab: "explore" },
+      });
     } else if (coursesLoadFailed) {
       toast.error("Couldn't load courses. Please try again.");
     } else {
@@ -307,6 +326,7 @@ const Dashboard = () => {
     }
   };
 
+  // Enroll and preview course
   const enrollAndPreview = async (course) => {
     if (!user) return navigate("/login");
 
@@ -318,7 +338,10 @@ const Dashboard = () => {
             "Content-Type": "application/json",
             Authorization: `Bearer ${localStorage.getItem("token")}`,
           },
-          body: JSON.stringify({ courseId: course.id, courseTitle: course.title }),
+          body: JSON.stringify({
+            courseId: course.id,
+            courseTitle: course.title,
+          }),
         });
 
         if (typeof fetchUserProfile === "function") await fetchUserProfile();
@@ -328,6 +351,7 @@ const Dashboard = () => {
       navigate(`/course-preview/${course.id}`);
     } catch (error) {
       console.error("Enroll and preview error:", error);
+
       navigate(`/course-preview/${course.id}`);
     }
   };
@@ -335,9 +359,24 @@ const Dashboard = () => {
   if (loading) return <DashboardSkeleton />;
 
   const statCards = [
-    { label: "Ongoing courses", value: inProgress.length, icon: Play, tone: "blue" },
-    { label: "Completed", value: completed.length, icon: CheckCircle2, tone: "emerald" },
-    { label: "Certificates", value: certificateCount, icon: Award, tone: "violet" },
+    {
+      label: "Ongoing courses",
+      value: inProgress.length,
+      icon: Play,
+      tone: "blue",
+    },
+    {
+      label: "Completed",
+      value: completed.length,
+      icon: CheckCircle2,
+      tone: "emerald",
+    },
+    {
+      label: "Certificates",
+      value: certificateCount,
+      icon: Award,
+      tone: "violet",
+    },
     {
       label: totalHours == null ? "Hours not recorded" : "Hours spent",
       value: totalHours == null ? "â€”" : `${totalHours}h`,
@@ -350,6 +389,7 @@ const Dashboard = () => {
     <main className="dashboard-content-scroll h-full min-h-0 flex-1 overflow-x-hidden overflow-y-scroll bg-canvas-alt px-4 pb-24 pt-5 sm:px-5 lg:px-6">
       <Helmet>
         <title>Dashboard | UptoSkills</title>
+
         <meta
           name="description"
           content="Track learning progress, enrolled courses and certificates on UptoSkills."
@@ -366,6 +406,8 @@ const Dashboard = () => {
           actionLabel="View My Courses"
         />
 
+        {/* Learning summary */}
+
         <section className="grid grid-cols-2 gap-3 xl:grid-cols-4" aria-label="Learning summary">
           {statCards.map(({ label, value, icon, tone }) => (
             <article
@@ -373,25 +415,34 @@ const Dashboard = () => {
               className="dashboard-summary-card rounded-2xl border border-border bg-card p-4 shadow-sm"
             >
               <div className={`dashboard-summary-icon dashboard-summary-icon--${tone}`}>
-                {React.createElement(icon, { className: "h-5 w-5" })}
+                {React.createElement(icon, {
+                  className: "h-5 w-5",
+                })}
               </div>
+
               <p className="mt-4 text-3xl font-extrabold tracking-tight text-main">{value}</p>
+
               <p className="mt-1 text-sm font-semibold text-muted">{label}</p>
             </article>
           ))}
         </section>
 
-        {/* AI Generated Lessons promo (Issue #183) */}
+        {/* AI Generated Lessons promo */}
         <AILessonBanner onGenerate={handleGenerateAILesson} />
 
         <ContinueLearningCard
           course={continueCourse}
           onContinue={handleContinue}
-          onExplore={() => navigate("/courses", { state: { activeTab: "explore" } })}
+          onExplore={() =>
+            navigate("/courses", {
+              state: { activeTab: "explore" },
+            })
+          }
           artworkFor={artworkFor}
           buttonClass={BLUE_BUTTON}
         />
 
+        {/* Learning activity and dashboard widgets */}
         <div className="grid gap-6 xl:grid-cols-[minmax(0,1.65fr)_minmax(320px,0.85fr)]">
           <div className="flex flex-col gap-6">
             <LearningActivityCard
@@ -408,17 +459,20 @@ const Dashboard = () => {
                 weeklyActivity={weeklyActivity}
                 streak={learningStreak}
               />
+
               <MeetAiMentorCard continueCourse={continueCourse} />
             </div>
           </div>
 
           <div className="flex flex-col gap-6">
             <UpcomingLiveSession sessions={upcomingSessions} />
+
             <QuickActions />
             <RecommendedCourses />
           </div>
         </div>
 
+        {/* Recent activity */}
         <RecentActivityCard
           purchasedCourses={user?.purchasedCourses || []}
           enrolledCourses={enrolledCourses}
@@ -426,12 +480,14 @@ const Dashboard = () => {
           certificateData={certificateData}
         />
 
+        {/* Discover popular courses */}
         <section>
-          <div className="mb-4 flex items-center justify-between">
+          <div className="mb-4 flex items-center justify-between gap-4">
             <div>
               <p className="text-xs font-bold uppercase tracking-[0.12em] text-[#3867D6]">
                 Discover
               </p>
+
               <h2 className="mt-1 text-xl font-extrabold text-main">Popular courses</h2>
             </div>
 
@@ -440,9 +496,10 @@ const Dashboard = () => {
                 type="button"
                 aria-label="Previous courses"
                 onClick={() =>
-                  document
-                    .getElementById("dashboardCourseSlider")
-                    ?.scrollBy({ left: -360, behavior: "smooth" })
+                  document.getElementById("dashboardCourseSlider")?.scrollBy({
+                    left: -360,
+                    behavior: "smooth",
+                  })
                 }
                 className="dashboard-icon-button"
               >
@@ -453,9 +510,10 @@ const Dashboard = () => {
                 type="button"
                 aria-label="Next courses"
                 onClick={() =>
-                  document
-                    .getElementById("dashboardCourseSlider")
-                    ?.scrollBy({ left: 360, behavior: "smooth" })
+                  document.getElementById("dashboardCourseSlider")?.scrollBy({
+                    left: 360,
+                    behavior: "smooth",
+                  })
                 }
                 className="dashboard-icon-button"
               >
@@ -492,13 +550,16 @@ const Dashboard = () => {
 
                   <div className="p-5">
                     <h3 className="line-clamp-2 font-extrabold text-main">{course.title}</h3>
+
                     <p className="mt-2 text-sm text-muted">
                       {course.lessons || "Lessons available"} Â· {course.level || "All levels"}
                     </p>
 
                     <div className="mt-5 flex items-center justify-between gap-3">
                       <span
-                        className={`font-extrabold ${Number(course.priceValue || 0) === 0 ? "text-emerald-500" : "text-main"}`}
+                        className={`font-extrabold ${
+                          Number(course.priceValue || 0) === 0 ? "text-emerald-500" : "text-main"
+                        }`}
                       >
                         {Number(course.priceValue || 0) === 0 ? "Free" : `â‚¹${course.priceValue}`}
                       </span>
@@ -520,12 +581,14 @@ const Dashboard = () => {
           </div>
         </section>
 
+        {/* Course progress */}
         <section className="rounded-3xl border border-border bg-card p-5 shadow-sm sm:p-6">
           <div className="mb-5 flex items-center justify-between gap-4">
             <div>
               <p className="text-xs font-bold uppercase tracking-[0.12em] text-[#3867D6]">
                 Your library
               </p>
+
               <h2 className="mt-1 text-xl font-extrabold text-main">Course progress</h2>
             </div>
 
@@ -551,6 +614,7 @@ const Dashboard = () => {
 
                     <div className="min-w-0 flex-1">
                       <h3 className="truncate font-extrabold text-main">{course.title}</h3>
+
                       <p className="mt-1 text-xs text-muted">
                         {course.completed}/{course.total || 0} lessons
                       </p>
@@ -562,7 +626,9 @@ const Dashboard = () => {
                   <div className="mt-4 h-2 overflow-hidden rounded-full bg-border">
                     <div
                       className="h-full rounded-full bg-[#3867D6]"
-                      style={{ width: `${course.progress}%` }}
+                      style={{
+                        width: `${course.progress}%`,
+                      }}
                     />
                   </div>
                 </Link>
