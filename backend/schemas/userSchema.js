@@ -85,18 +85,24 @@ export const courseProgressSchema = z.object({
 export const updateSettingsSchema = z.object({
   notifications: z
     .object({
-      email: z.boolean().optional(),
-      push: z.boolean().optional(),
+      emailNotifications: z.boolean().optional(),
+      pushNotifications: z.boolean().optional(),
+      courseUpdates: z.boolean().optional(),
+      discussionReplies: z.boolean().optional(),
     })
     .optional(),
+
   security: z
     .object({
-      twoFactor: z.boolean().optional(),
+      twoFactorAuth: z.boolean().optional(),
+      loginAlerts: z.boolean().optional(),
     })
     .optional(),
+
   appearance: z
     .object({
       theme: z.enum(["light", "dark", "system"]).optional(),
+      language: z.enum(["en", "es", "zh", "hi", "ar", "pt", "fr", "ru", "ja", "de"]).optional(),
     })
     .optional(),
 });

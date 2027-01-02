@@ -712,6 +712,10 @@ export default function Settings() {
         const notifications = data?.notifications
           ? JSON.parse(JSON.stringify(data.notifications))
           : null;
+        setSettingsData(data);
+        if (data?.appearance?.theme) {
+          setTheme(data.appearance.theme === "system" ? "auto" : data.appearance.theme);
+        }
         const resolvedLanguage = resolvePreferredLocale({
           serverLocale: data?.appearance?.language,
           storedLocale: readStoredLocale() || i18n.resolvedLanguage || i18n.language,
@@ -747,7 +751,7 @@ export default function Settings() {
     fetchNotificationSettings().finally(() => {
       setPageLoading(false);
     });
-  }, [user]);
+  }, [user, setTheme]);
 
   useEffect(() => {
     if (!avatarFile) {
@@ -1518,7 +1522,29 @@ export default function Settings() {
               ].map((themeOption) => (
                 <button
                   key={themeOption.value}
-                  onClick={() => setTheme(themeOption.value)}
+                  onClick={async () => {
+                    const previousTheme = theme;
+                    setTheme(themeOption.value);
+
+                    try {
+                      const token = localStorage.getItem("token");
+                      await axios.put(
+                        "/api/users/settings",
+                        {
+                          appearance: {
+                            theme: themeOption.value === "auto" ? "system" : themeOption.value,
+                          },
+                        },
+                        {
+                          headers: { Authorization: `Bearer ${token}` },
+                        },
+                      );
+                      toast.success("Theme updated successfully!");
+                    } catch {
+                      setTheme(previousTheme);
+                      toast.error("Failed to save theme. Please try again.");
+                    }
+                  }}
                   className={`group relative min-h-[150px] rounded-2xl border p-5 text-left transition-all duration-200 ${theme === themeOption.value ? "border-[#3867D6] bg-[#3867D6]/10 text-main shadow-sm ring-1 ring-[#3867D6]/20" : "border-border bg-canvas-alt text-muted hover:-translate-y-0.5 hover:border-[#3867D6]/60 hover:text-main hover:shadow-md"}`}
                 >
                   <div className="mb-5 flex h-11 w-11 items-center justify-center rounded-xl border border-border bg-card text-xl shadow-sm transition-transform group-hover:scale-105">
